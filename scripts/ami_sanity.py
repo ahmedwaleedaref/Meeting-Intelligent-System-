@@ -13,25 +13,13 @@ import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from smi.data.ami.acts import layers_present
+from smi.data.ami.acts import ITEM_TYPES, layers_present
+from smi.data.ami.acts import analysis_groups as group_of
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ACTS = PROJECT_ROOT / "data" / "interim" / "ami" / "acts.jsonl"
 AMI_ROOT = PROJECT_ROOT / "data" / "raw" / "ami_manual"
 OUT = PROJECT_ROOT / "tasks" / "D-ami-da-distribution" / "reports" / "sanity.md"
-ITEM_TYPES = ("decisions", "actions", "problems")
-
-
-def group_of(row: dict) -> list[str]:
-    """The analysis groups of one act (an act linked to several item types is in each of them)."""
-    if not row["extracted"]:
-        return ["not_extracted"] if not row["linked"] else ["linked_not_extracted"]
-    items = [t for t in ITEM_TYPES if t in row["linked"]]
-    if items:
-        return [f"linked_{t}" for t in items]
-    if row["linked"] == ["abstract"]:
-        return ["abstract_only"]
-    return ["extracted_unlinked"]
 
 
 def table(header: list[str], rows: list[list]) -> str:

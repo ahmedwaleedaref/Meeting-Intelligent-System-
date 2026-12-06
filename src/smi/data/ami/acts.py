@@ -26,6 +26,22 @@ from typing import Any
 from smi.data.nxt.parser import NITE_ID, REFERENCE_PATTERN, local_name, parse_time, resolve_word_range
 
 SECTIONS = ("abstract", "actions", "decisions", "problems")
+ITEM_TYPES = ("decisions", "actions", "problems")
+GROUPS = ("linked_decisions", "linked_actions", "linked_problems", "abstract_only", "extracted_unlinked",
+          "not_extracted", "linked_not_extracted")
+
+
+def analysis_groups(row: dict[str, Any]) -> list[str]:
+    """
+    the task-D groups of one act (preregistration.md). An act linked to several item types is in each of them.
+    linked_not_extracted (a source oddity) belongs to no analysis group and is left out.
+    """
+    if not row["extracted"]:
+        return ["linked_not_extracted"] if row["linked"] else ["not_extracted"]
+    items = [f"linked_{t}" for t in ITEM_TYPES if t in row["linked"]]
+    if items:
+        return items
+    return ["abstract_only"] if row["linked"] == ["abstract"] else ["extracted_unlinked"]
 
 # ICSI v4 text splits clitics off the word ("Let 's", "I 'm", "do n't"); AMI keeps them joined ("I'm").
 # Splitting them here keeps the AMI input in the form the ICSI taggers were trained on.
