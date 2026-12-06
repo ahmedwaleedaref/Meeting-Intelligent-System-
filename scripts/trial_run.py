@@ -13,6 +13,13 @@ for each seed : train -> write the best epoch's val predictions -> evaluate (7 c
 one folder per seed with settings.json , history.jsonl and parameters.json (per stage) , predictions.jsonl ,
 metrics.json.
 
+--predict-dir DIR (flat only) : after training , load the selected epoch's weights back and predict every segment of
+                     DIR (a folder named test/ of per-meeting files , read with allow_test=True ; task D uses the AMI
+                     acts) -> <run>/predict/predictions.jsonl + summary.json
+--save-weights     (flat only) : save the selected epoch's weights to <run>/weights (save_pretrained : the full
+                     model for the encoder , adapters + head for LoRA) with the tokenizer
+both default off : without them a run is exactly as before.
+
 one process , one device (the GPU if there is one). fp16 and fused AdamW are settings below
 (measured one at a time on a T4 in concepts/performance-analysis-and-optimization/05).
 
@@ -45,6 +52,7 @@ from smi.models.model import (
     classification_report,
     count_parameters,
     load_model_and_tokenizer,
+    predict,
     train,
 )
 
@@ -122,8 +130,15 @@ def run_stage(
     label_map: list[int] | None,
     train_keep_labels: tuple[str, ...] | None,
     val_gold: dict[str, str],
+    predict_dir: Path | None = None,
+    save_dir: Path | None = None,
 ) -> tuple[int, dict[str, dict]]:
-    """train one classifier ; returns (selected epoch , its val records)."""
+    """
+    train one classifier ; returns (selected epoch , its val records).
+    predict_dir / save_dir : see --predict-dir / --save-weights. Either one makes the stage keep a CPU copy of the
+    trainable weights at every new best epoch and load it back after training , so the saved and predicting model
+    is the selected epoch's , not the last one's.
+    """
     # one seed for everything random : head initialisation , LoRA's A matrices , dropout and the train batches
     set_seed(seed)
     model, tokenizer = load_model(model_name, labels)
@@ -167,10 +182,18 @@ def run_stage(
 
     # every history line is printed and appended to history.jsonl as soon as train creates it
     history_file = open(stage_dir / "history.jsonl", "x", encoding="utf-8")
+    keep_best = predict_dir is not None or save_dir is not None
+    best_weights: dict[str, torch.Tensor] = {}
 
     def on_log(line: dict) -> None:
         history_file.write(json.dumps(line) + "\n")
         history_file.flush()
+        if keep_best and line["type"] != "step" and line["is_best"]:
+            # trainable parameters only : everything for the encoder , adapters + head for LoRA
+            best_weights.clear()
+            for param_name, param in model.named_parameters():
+                if param.requires_grad:
+                    best_weights[param_name] = param.detach().to("cpu", copy=True)
         if line["type"] == "step":
             print(f"  step {line['step']}/{total_steps} (epoch {line['epoch']}) | loss {line['train_loss']:.4f} "
                   f"| lr {line['lr']:.2e} | grad_norm {line['grad_norm']:.2f} | "
@@ -194,13 +217,77 @@ def run_stage(
     print(f"[{stage_dir.name}] selected epoch {selected_epoch} , truncated train inputs = {collator.n_truncated} , "
           f"truncated val inputs = {val_loader.collate_fn.n_truncated}", flush=True)
 
+    if keep_best:
+        restore_weights(model, best_weights)
+        print(f"[{stage_dir.name}] loaded back the weights of epoch {selected_epoch} "
+              f"({len(best_weights)} trainable tensors)", flush=True)
+    if save_dir is not None:
+        model.save_pretrained(save_dir)
+        tokenizer.save_pretrained(save_dir)
+        with open(save_dir / "selected_epoch.json", "x", encoding="utf-8") as f:
+            json.dump({"selected_epoch": selected_epoch, "settings": SETTINGS}, f, indent=2)
+        print(f"[{stage_dir.name}] weights saved to {save_dir}", flush=True)
+    if predict_dir is not None:
+        predict_folder(model, tokenizer, predict_dir, stage_dir.parent / "predict", selected_epoch)
+
     # free the GPU before the next model
     del model, optimizer, scheduler, train_loader
     torch.cuda.empty_cache()
     return selected_epoch, best_records
 
 
-def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir: Path) -> dict:
+def restore_weights(model: torch.nn.Module, weights: dict[str, torch.Tensor]) -> None:
+    """copy saved trainable tensors back into the model's parameters , in place ; every name must exist."""
+    params = dict(model.named_parameters())
+    missing = [name for name in weights if name not in params]
+    if missing or not weights:
+        raise RuntimeError(f"cannot restore the best epoch's weights : missing {missing[:3]} , {len(weights)} saved")
+    with torch.no_grad():
+        for name, tensor in weights.items():
+            params[name].copy_(tensor.to(params[name].device, params[name].dtype))
+
+
+def predict_folder(model, tokenizer, predict_dir: Path, out_dir: Path, selected_epoch: int) -> dict:
+    """
+    predict every segment of predict_dir (a test/ folder : no labels) with the run's own input settings ,
+    write out_dir/predictions.jsonl (harness shape : label + a score per class) and out_dir/summary.json.
+    """
+    loader = build_dataloader(
+        predict_dir, tokenizer=tokenizer, past_k=SETTINGS["past_k"], future_k=SETTINGS["future_k"],
+        batch_size=SETTINGS["batch_size"], chunk_batches=SETTINGS["chunk_batches"], shuffle=False,
+        max_length=SETTINGS["max_length"], separator=SETTINGS["separator"],
+        markers=tuple(SETTINGS["markers"]), suffix=SETTINGS["suffix"], allow_test=True,
+    )
+    start = time.perf_counter()
+    records = predict(model, loader, LABELS, fp16=SETTINGS["fp16"])
+    out_dir.mkdir(parents=True)
+    write_predictions(records, out_dir / "predictions.jsonl")
+    counts = {label: 0 for label in LABELS}
+    for record in records.values():
+        counts[record["label"]] += 1
+    top_scores = sorted(max(record["scores"].values()) for record in records.values())
+    summary = {
+        "predict_dir": str(predict_dir),
+        "n_segments": len(loader.dataset),
+        "n_predictions": len(records),
+        "n_truncated": loader.collate_fn.n_truncated,
+        "selected_epoch": selected_epoch,
+        "label_counts": counts,
+        "median_top_score": top_scores[len(top_scores) // 2],
+        "share_top_score_below_0.5": sum(s < 0.5 for s in top_scores) / len(top_scores),
+        "minutes": (time.perf_counter() - start) / 60,
+    }
+    with open(out_dir / "summary.json", "x", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+    print(f"predicted {len(records)} segments of {predict_dir} in {summary['minutes']:.1f} min , "
+          f"truncated {summary['n_truncated']} | labels {counts}", flush=True)
+    if len(records) != len(loader.dataset):
+        raise RuntimeError(f"{len(records)} predictions for {len(loader.dataset)} segments")
+    return summary
+
+
+def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir: Path,
+                 predict_dir: Path | None = None, save_weights: bool = False) -> dict:
     """returns the metrics dict (metrics.json)."""
     run_dir.mkdir(parents=True)  # fails if the folder already exists : a run is never overwritten
     with open(run_dir / "settings.json", "x", encoding="utf-8") as f:
@@ -212,9 +299,12 @@ def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir
         selected_epoch, records = run_stage(
             seed, run_dir / "flat", model_name, data_root,
             labels=LABELS, select_labels=TARGET_LABELS, label_map=None, train_keep_labels=None, val_gold=gold,
+            predict_dir=predict_dir, save_dir=run_dir / "weights" if save_weights else None,
         )
         extra = {"selected_epoch": selected_epoch, "seed": seed, "mode": mode}
     else:
+        if predict_dir is not None or save_weights:
+            raise ValueError("--predict-dir and --save-weights are for --mode flat only")
         stage1_epoch, stage1_records = run_stage(
             seed, run_dir / "stage1", model_name, data_root,
             labels=hierarchical.STAGE1_LABELS, select_labels=(hierarchical.NOT_OTHER,),
@@ -283,6 +373,10 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--lora-alpha", type=int, default=None, help="override LoRA's alpha ; report it with r and the LR")
     parser.add_argument("--lora-targets", nargs="+", default=None,
                         help="override the LoRA target modules : module names , or the one word all-linear")
+    parser.add_argument("--predict-dir", default=None,
+                        help="flat only : after training , predict every segment of this test/ folder (task D : AMI)")
+    parser.add_argument("--save-weights", action="store_true",
+                        help="flat only : save the selected epoch's weights and tokenizer to <run>/weights")
     return parser.parse_args()
 
 
@@ -334,6 +428,8 @@ def apply_arguments(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_arguments()
     apply_arguments(args)
+    if (args.predict_dir or args.save_weights) and args.mode != "flat":
+        raise ValueError("--predict-dir and --save-weights are for --mode flat only")
     name = args.name if args.name is not None else f"trial_{args.mode}_k0"
 
     data_root = Path(args.data_root)
@@ -341,7 +437,9 @@ def main() -> None:
     scores = []
     for seed in args.seeds:
         start = time.perf_counter()
-        metrics = run_one_seed(args.mode, seed, data_root, args.model, out_dir / f"{name}_seed{seed}")
+        metrics = run_one_seed(args.mode, seed, data_root, args.model, out_dir / f"{name}_seed{seed}",
+                               predict_dir=Path(args.predict_dir) if args.predict_dir else None,
+                               save_weights=args.save_weights)
         scores.append(metrics["primary"]["macro_f1_6"])
         print(f"seed {seed} took {(time.perf_counter() - start) / 60:.1f} min", flush=True)
 
