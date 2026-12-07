@@ -10,7 +10,7 @@ class SegmentItem(TypedDict):
     """
     one item = one target segment with its context window, shared by every model family.
     seg_id      : id of the target segment (join key with the harness)
-    label       : index of the gold label in LABELS ; None for the test split
+    label       : index of the gold label in the dataset's label set (LABELS by default) ; None for the test split
     left        : texts of the segments before the target ; index 0 = closest , index k-1 = farthest
                   (reverse speaking order : renderers must reverse it before joining)
     target_text : text of the target segment
@@ -43,6 +43,7 @@ class SegmentDataset(Dataset):
         future_k: int,
         allow_test: bool = False,
         keep_labels: tuple[str, ...] | None = None,
+        labels: tuple[str, ...] = LABELS,
     ) -> None:
         """
         split_dir  : a split folder (e.g. data/v4_meetings/val) ; every *.jsonl in it is one meeting
@@ -52,13 +53,15 @@ class SegmentDataset(Dataset):
         keep_labels: if given , only segments whose gold label is in it become items (e.g. stage 2 of the
                      hierarchical model trains on non-"other" segments only) ; their context windows still
                      come from every segment of the meeting. None (default) = every segment.
+        labels     : the label set ; an item's label is its index in it (default : the 7 LABELS ;
+                     AMI_DA_LABELS for task D1)
 
         meetings are read in file-name order and segments in position order,
         so index i is the same segment on every machine.
         raises ValueError on : the test split without allow_test=True ,
                                a folder with no *.jsonl files ,
                                negative past_k / future_k ,
-                               a label not in LABELS ,
+                               a label not in labels ,
                                keep_labels on the test split (its labels are hidden)
         """
         if past_k < 0 or future_k < 0:
@@ -112,9 +115,9 @@ class SegmentDataset(Dataset):
                 if is_test:
                     label = None
                 else:
-                    if row["label"] not in LABELS:
-                        raise ValueError(f"{file.name}: seg_id {row['seg_id']!r} has label {row['label']!r}, not in LABELS")
-                    label = LABELS.index(row["label"])
+                    if row["label"] not in labels:
+                        raise ValueError(f"{file.name}: seg_id {row['seg_id']!r} has label {row['label']!r}, not in {labels}")
+                    label = labels.index(row["label"])
 
                 item = SegmentItem(
                     seg_id=row["seg_id"],

@@ -4,13 +4,14 @@ from smi.jsonl import iter_jsonl
 from smi.labels import LABELS
 
 
-def load_gold(path: str | Path, allow_test: bool = False) -> dict[str, str]:
+def load_gold(path: str | Path, allow_test: bool = False, labels: tuple[str, ...] = LABELS) -> dict[str, str]:
     """
     read gold labels from the per-meeting files (scripts/make_meeting_files.py).
     path       : one meeting file (e.g. data/v4_meetings/val/Bed006.jsonl)
                  or a split folder (e.g. data/v4_meetings/val) , then every *.jsonl in it is read
     allow_test : the test split (a test/ folder , or a file inside one) is read only when True ;
                  evaluate() passes its explicit test flag through (PROTOCOL §7)
+    labels     : the allowed gold labels (default : the 7 LABELS ; AMI_DA_LABELS for task D1)
 
     returns {seg_id: label}
     blank lines are skipped , like load_predictions
@@ -18,7 +19,7 @@ def load_gold(path: str | Path, allow_test: bool = False) -> dict[str, str]:
                            a folder with no *.jsonl files , no rows read at all ,
                            invalid JSON , a key repeated inside one row ,
                            a row that is not an object with a non-empty string seg_id and a label ,
-                           a duplicate seg_id , a label not in LABELS
+                           a duplicate seg_id , a label not in labels
     """
     path = Path(path)
     # resolve() so that "test/.." tricks and symlinks to the test folder are judged by the real folder
@@ -45,8 +46,8 @@ def load_gold(path: str | Path, allow_test: bool = False) -> dict[str, str]:
                     raise ValueError(f"{file.name} line {line_no}: seg_id must be a non-empty string, got {seg_id!r}")
                 if seg_id in gold:
                     raise ValueError(f"{file.name} line {line_no}: duplicate seg_id {seg_id!r}")
-                if label not in LABELS:
-                    raise ValueError(f"{file.name} line {line_no}: label {label!r} not in {LABELS}")
+                if label not in labels:
+                    raise ValueError(f"{file.name} line {line_no}: label {label!r} not in {labels}")
                 gold[seg_id] = label
 
     if not gold:

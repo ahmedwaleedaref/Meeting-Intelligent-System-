@@ -1,7 +1,8 @@
 """
 TEMPORARY trial of the encoder pipeline (not the PROTOCOL run.py : its numbers are not reportable).
 
---mode flat         : one 7-class classifier
+--mode flat         : one classifier over the label set (--labels mrda : the 7 classes ; --labels ami_da : the 15 AMI
+                      dialogue-act types , task D1)
 --mode hierarchical : stage 1 ("other" vs "not_other") + stage 2 (the 6 target classes , trained on non-"other"
                       segments) , combined into one 7-class prediction (smi.models.hierarchical.combine)
 
@@ -13,6 +14,7 @@ one process , one device (the GPU if there is one). fp16 and fused AdamW are set
 
 usage (from the repo root) :
     PYTHONPATH=src python scripts/trial_run.py --mode flat --data-root data/v4_meetings --model microsoft/deberta-v3-base --out-dir runs
+    PYTHONPATH=src python scripts/trial_run.py --mode flat --labels ami_da --data-root data/ami_v1_meetings --model microsoft/deberta-v3-base --out-dir runs
 """
 
 import argparse
@@ -29,9 +31,15 @@ from smi.eval.evaluate import evaluate
 from smi.eval.gold import load_gold
 from smi.eval.prediction_schema import write_predictions
 from smi.inputs.loader import build_dataloader
-from smi.labels import LABELS, TARGET_LABELS
+from smi.labels import AMI_DA_LABELS, AMI_DA_TARGET_LABELS, LABELS, TARGET_LABELS
 from smi.models import hierarchical
 from smi.models.model import build_optimizer, build_scheduler, classification_report, load_model_and_tokenizer, train
+
+# --labels : (every class , the classes the primary macro-F1 averages over)
+LABEL_SETS = {
+    "mrda": (LABELS, TARGET_LABELS),
+    "ami_da": (AMI_DA_LABELS, AMI_DA_TARGET_LABELS),
+}
 
 SETTINGS = {
     "past_k": 0,
@@ -65,6 +73,7 @@ def run_stage(
     label_map: list[int] | None,
     train_keep_labels: tuple[str, ...] | None,
     val_gold: dict[str, str],
+    dataset_labels: tuple[str, ...] = LABELS,
 ) -> tuple[int, dict[str, dict]]:
     """train one classifier ; returns (selected epoch , its val records)."""
     # one seed for everything random : head initialisation , dropout and the train batches
@@ -85,6 +94,7 @@ def run_stage(
         "separator": SETTINGS["separator"],
         "markers": tuple(SETTINGS["markers"]),
         "speaker_tags": SETTINGS["speaker_tags"],
+        "labels": dataset_labels,
     }
     train_loader = build_dataloader(
         data_root / "train", batch_size=SETTINGS["batch_size"], shuffle=True, seed=seed,
@@ -140,17 +150,20 @@ def run_stage(
     return selected_epoch, best_records
 
 
-def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir: Path) -> dict:
+def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir: Path, label_set: str = "mrda") -> dict:
     """returns the metrics dict (metrics.json)."""
     run_dir.mkdir(parents=True)  # fails if the folder already exists : a run is never overwritten
     with open(run_dir / "settings.json", "x", encoding="utf-8") as f:
-        json.dump({"mode": mode, "seed": seed, "model": model_name, "data_root": str(data_root), **SETTINGS}, f, indent=2)
+        json.dump({"mode": mode, "labels": label_set, "seed": seed, "model": model_name, "data_root": str(data_root),
+                   **SETTINGS}, f, indent=2)
 
-    gold = load_gold(data_root / "val")
+    labels, target_labels = LABEL_SETS[label_set]
+    gold = load_gold(data_root / "val", labels=labels)
     if mode == "flat":
         selected_epoch, records = run_stage(
             seed, run_dir / "flat", model_name, data_root,
-            labels=LABELS, select_labels=TARGET_LABELS, label_map=None, train_keep_labels=None, val_gold=gold,
+            labels=labels, select_labels=target_labels, label_map=None, train_keep_labels=None, val_gold=gold,
+            dataset_labels=labels,
         )
         extra = {"selected_epoch": selected_epoch, "seed": seed, "mode": mode}
     else:
@@ -187,17 +200,23 @@ def run_one_seed(mode: str, seed: int, data_root: Path, model_name: str, run_dir
         extra = {"selected_epoch_stage1": stage1_epoch, "selected_epoch_stage2": stage2_epoch,
                  "seed": seed, "mode": mode}
 
-    write_predictions(records, run_dir / "predictions.jsonl")
-    metrics = evaluate(run_dir / "predictions.jsonl", data_root / "val", run_dir / "metrics.json", extra=extra)
+    write_predictions(records, run_dir / "predictions.jsonl", labels=labels)
+    metrics = evaluate(run_dir / "predictions.jsonl", data_root / "val", run_dir / "metrics.json", extra=extra,
+                       labels=labels, target_labels=target_labels)
+    primary_name, primary = next(iter(metrics["primary"].items()))
+    counts = metrics["confusion"]["counts"]
+    accuracy = sum(counts[i][i] for i in range(len(counts))) / metrics["n_segments"]
     per_class = " ".join(f"{label} {m['f1']:.3f}" for label, m in metrics["per_class"].items())
-    print(f"seed {seed} ({mode}): val macro_f1_6 = {metrics['primary']['macro_f1_6']:.4f}\n  per-class F1: {per_class}",
-          flush=True)
+    print(f"seed {seed} ({mode}): val {primary_name} = {primary:.4f} , accuracy = {accuracy:.4f}\n"
+          f"  per-class F1: {per_class}", flush=True)
     return metrics
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["flat", "hierarchical"], required=True)
+    parser.add_argument("--labels", choices=sorted(LABEL_SETS), default="mrda",
+                        help="label set : mrda (7 ICSI classes , default) or ami_da (15 AMI dialogue-act types)")
     parser.add_argument("--data-root", required=True, help="folder with train/ val/ and source.json")
     parser.add_argument("--model", required=True, help="Hub name or local folder of the checkpoint")
     parser.add_argument("--out-dir", required=True, help="where the per-seed run folders are created")
@@ -215,6 +234,8 @@ def main() -> None:
     parser.add_argument("--fp32", action="store_true",
                         help="fp16 and fused AdamW off : the pre-optimization setup (e.g. to reproduce the first seed-42 run)")
     args = parser.parse_args()
+    if args.mode == "hierarchical" and args.labels != "mrda":
+        parser.error("--mode hierarchical is defined for the mrda labels only")
     if args.epochs is not None:
         SETTINGS["epochs"] = args.epochs
     if args.lr is not None:
@@ -239,11 +260,11 @@ def main() -> None:
     scores = []
     for seed in args.seeds:
         start = time.perf_counter()
-        metrics = run_one_seed(args.mode, seed, data_root, args.model, out_dir / f"{name}_seed{seed}")
-        scores.append(metrics["primary"]["macro_f1_6"])
+        metrics = run_one_seed(args.mode, seed, data_root, args.model, out_dir / f"{name}_seed{seed}", args.labels)
+        scores.append(next(iter(metrics["primary"].values())))
         print(f"seed {seed} took {(time.perf_counter() - start) / 60:.1f} min", flush=True)
 
-    print("val macro_f1_6 per seed:", [round(s, 4) for s in scores])
+    print("val primary macro-F1 per seed:", [round(s, 4) for s in scores])
     if len(scores) > 1:
         print(f"mean {statistics.mean(scores):.4f} , std {statistics.stdev(scores):.4f}")
 

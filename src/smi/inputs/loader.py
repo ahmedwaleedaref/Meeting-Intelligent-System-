@@ -7,6 +7,7 @@ from transformers import PreTrainedTokenizerBase
 from smi.inputs.collator import SegmentCollator
 from smi.inputs.dataset import SegmentDataset
 from smi.inputs.sampler import LengthBucketBatchSampler
+from smi.labels import LABELS
 
 
 def build_dataloader(
@@ -25,6 +26,7 @@ def build_dataloader(
     allow_test: bool = False,
     keep_labels: tuple[str, ...] | None = None,
     speaker_tags: bool = False,
+    labels: tuple[str, ...] = LABELS,
 ) -> DataLoader:
     """
     the input pipeline of one split : SegmentDataset -> LengthBucketBatchSampler -> SegmentCollator -> DataLoader.
@@ -35,7 +37,7 @@ def build_dataloader(
     pin_memory      : on when a GPU is available (faster copies to the GPU).
     the collator is reachable as dataloader.collate_fn , e.g. to read n_truncated after an epoch.
     """
-    dataset = SegmentDataset(split_dir, past_k, future_k, allow_test=allow_test, keep_labels=keep_labels)
+    dataset = SegmentDataset(split_dir, past_k, future_k, allow_test=allow_test, keep_labels=keep_labels, labels=labels)
     sampler = LengthBucketBatchSampler(dataset, batch_size, chunk_batches, shuffle, seed=seed)
     collator = SegmentCollator(tokenizer, max_length, separator, markers=markers, suffix=suffix, speaker_tags=speaker_tags)
 

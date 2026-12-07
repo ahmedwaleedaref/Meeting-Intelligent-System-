@@ -34,6 +34,7 @@ flowchart LR
 | [C1](tasks/C1-encoder-baseline/README.md) | Encoder baseline (DeBERTa) and hierarchical variant | Ahmed | in progress |
 | [C2](tasks/C2-decoder-baseline/README.md) | Decoder + classification head baseline (Qwen, LoRA) | TBD | not started |
 | [C3](tasks/C3-prompting-baseline/README.md) | Prompting baseline | TBD | not started |
+| [D1](tasks/D1-ami-dialogue-acts/README.md) | AMI dialogue-act classification (DeBERTa, C1 recipe on AMI) | Ahmed | in progress |
 
 ## Setup
 

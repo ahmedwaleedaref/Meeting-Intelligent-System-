@@ -11,7 +11,7 @@ class PredictionFileError(ValueError):
     """Raised when a prediction file breaks the B1 schema."""
 
 
-def validate_one_parsed_json(record, line_no=None) -> None:
+def validate_one_parsed_json(record, line_no=None, labels: tuple[str, ...] = LABELS) -> None:
     """
     this function should check :
     1. only 3 keys exist with name seg_id , label , scores
@@ -19,6 +19,7 @@ def validate_one_parsed_json(record, line_no=None) -> None:
     3. the label belong to one of 7 labels
     4. if scores is not None : exactly the 7 label keys , each value a number in [0, 1] , sum is 1 within tolerance
     no need to check id duplication here
+    labels : the label set (default : the 7 LABELS ; AMI_DA_LABELS for task D1)
     raises PredictionFileError on the first problem found
     """
     where = f"line {line_no}: " if line_no is not None else ""
@@ -42,15 +43,15 @@ def validate_one_parsed_json(record, line_no=None) -> None:
         raise PredictionFileError(f"{where}scores must be an object or null, got {type(scores).__name__}")
 
     # 3. label in the label set
-    if label not in LABELS:
-        raise PredictionFileError(f"{where}label {label!r} not in {LABELS}")
+    if label not in labels:
+        raise PredictionFileError(f"{where}label {label!r} not in {labels}")
 
     # 4. scores
     if scores is None:
         return
-    if set(scores) != set(LABELS):
-        missing = sorted(set(LABELS) - set(scores))
-        extra = sorted(set(scores) - set(LABELS))
+    if set(scores) != set(labels):
+        missing = sorted(set(labels) - set(scores))
+        extra = sorted(set(scores) - set(labels))
         raise PredictionFileError(f"{where}scores has wrong keys, missing={missing} extra={extra}")
     for name, value in scores.items():
         # bool is a subclass of int, so reject it explicitly; NaN fails the range check
@@ -60,7 +61,7 @@ def validate_one_parsed_json(record, line_no=None) -> None:
     if abs(total - 1.0) > SCORE_SUM_TOLERANCE:
         raise PredictionFileError(f"{where}scores sum to {total}, expected 1 ± {SCORE_SUM_TOLERANCE}")
 
-def load_predictions(path) -> dict[str , dict] : 
+def load_predictions(path, labels: tuple[str, ...] = LABELS) -> dict[str , dict] : 
     records : dict[str , dict] = dict()
     has_scores = None  # set by the first record; a file is all-scores or all-null
     
@@ -68,7 +69,7 @@ def load_predictions(path) -> dict[str , dict] :
         # blank lines skipped , invalid JSON and repeated keys raise PredictionFileError
         for line_no, parsed_record in iter_jsonl(prediction_file, error=PredictionFileError) :
             #from converting it we should do the validations
-            validate_one_parsed_json(parsed_record, line_no)
+            validate_one_parsed_json(parsed_record, line_no, labels)
             seg_id = parsed_record['seg_id']
             if seg_id in records : 
                 raise PredictionFileError(f"line {line_no}: duplicate seg_id {seg_id!r}")
@@ -86,7 +87,7 @@ def load_predictions(path) -> dict[str , dict] :
         return records
 
 
-def write_predictions(records: dict[str, dict], path) -> None:
+def write_predictions(records: dict[str, dict], path, labels: tuple[str, ...] = LABELS) -> None:
     """
     the inverse of load_predictions : write records ({seg_id: {"label": ..., "scores": ...}} , e.g. from predict)
     as a B1 prediction file , one JSON object per line : {"seg_id": ..., "label": ..., "scores": ...}
@@ -94,6 +95,7 @@ def write_predictions(records: dict[str, dict], path) -> None:
     every record is checked with validate_one_parsed_json before anything is written ,
     so a broken file is never created (same rules as load_predictions , incl. all-scores or all-null).
     lines are sorted by seg_id , so the same predictions always give the same file.
+    labels : the label set the records use (default : the 7 LABELS)
     raises PredictionFileError on an invalid record or a mixed file ;
     raises FileExistsError if path already exists : a run's files are never overwritten (PROTOCOL §4.3)
     """
@@ -101,7 +103,7 @@ def write_predictions(records: dict[str, dict], path) -> None:
     has_scores = None
     for seg_id in sorted(records):
         record = {"seg_id": seg_id, "label": records[seg_id]["label"], "scores": records[seg_id]["scores"]}
-        validate_one_parsed_json(record)
+        validate_one_parsed_json(record, labels=labels)
         record_has_scores = record["scores"] is not None
         if has_scores is None:
             has_scores = record_has_scores
