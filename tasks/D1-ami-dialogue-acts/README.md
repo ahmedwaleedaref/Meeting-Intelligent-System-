@@ -9,7 +9,7 @@ Run the C1 encoder recipe on a second corpus: tag every AMI dialogue act with on
 In progress.
 - Data built: `data/ami_v1_meetings`, 98 / 21 / 20 meetings, 77,595 / 17,305 / 15,869 dialogue acts.
 - Code: label sets are now a parameter of the dataset and the harness; the default stays the 7 MRDA classes.
-- Running: exp01 and exp02 on Kaggle, in parallel.
+- exp01 and exp02 done; exp03 running on Kaggle.
 
 ## Data
 - Source: AMI NXT manual annotations 1.6.2. Built from `words/` and `dialogueActs/` by `scripts/make_ami_meeting_files.py` (parser: `src/smi/data/ami.py`).
@@ -42,7 +42,7 @@ In progress.
 
 | Exp | Question | Result | Conclusion |
 |-----|----------|--------|------------|
-| [exp01](experiments/exp01_baseline-k0/NOTE.md) | k = 0 baseline with C1's adopted setting, 3 seeds: how well does the C1 recipe do on AMI's 15 classes? | pending | pending |
-| [exp02](experiments/exp02_context-k3/NOTE.md) | Context k = 3, 3 seeds: does C1's context gain (+0.030) carry over to AMI? | pending | pending |
-| [exp03](experiments/exp03_class-weights/NOTE.md) | Class-weighted cross-entropy (inverse square root of the train counts) at the best k: does macro-F1 improve? | pending | pending |
-| exp04 | Cross-corpus view on the best run, no retraining: per-class F1 of the classes AMI shares with C1 (`sug`↔`cs`, `bck`↔`bk`, `off`↔`cc`) | pending | pending |
+| [exp01](experiments/exp01_baseline-k0/NOTE.md) | k = 0 baseline with C1's adopted setting, 3 seeds: how well does the C1 recipe do on AMI's 15 classes? | 0.4953 ± 0.0075 (accuracy 0.6641 ± 0.0034); ~17 min per seed | trains cleanly; `el.und` and `be.neg` never right (F1 0); the D1 reference |
+| [exp02](experiments/exp02_context-k3/NOTE.md) | Context k = 3, 3 seeds: does C1's context gain (+0.030) carry over to AMI? | 0.5023 ± 0.0049 (accuracy 0.6805 ± 0.0060); ~28 min per seed | +0.007, below the seed std: not adopted (narrowly). 10 of 13 classes gain a little, accuracy +0.016 on every seed |
+| [exp03](experiments/exp03_class-weights/NOTE.md) | Class-weighted cross-entropy (inverse square root of the train counts) at k = 0: does macro-F1 improve? | pending | pending |
+| [exp04](experiments/exp04_cross-corpus-view/NOTE.md) | Cross-corpus view on the best run, no retraining: per-class F1 of the classes AMI shares with C1 (`sug`↔`cs`, `bck`↔`bk`, `off`↔`cc`) | pending | pending |
