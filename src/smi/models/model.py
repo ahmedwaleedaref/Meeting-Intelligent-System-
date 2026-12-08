@@ -251,6 +251,20 @@ def build_scheduler(
     )
 
 
+def inverse_frequency_weights(counts: list[int], power: float = 0.5) -> list[float]:
+    """
+    one loss weight per class from its number of training examples : w_c proportional to (1 / n_c) ** power
+    (power 1 = inverse frequency , 0.5 = inverse square root , 0 = no weighting).
+    scaled so the mean weight over the training examples is 1 : sum(n_c * w_c) = sum(n_c).
+    a class with no training example has no defined weight : ValueError.
+    """
+    if any(n <= 0 for n in counts):
+        raise ValueError(f"every class needs at least one training example : {counts}")
+    raw = [n ** -power for n in counts]
+    scale = sum(counts) / sum(n * w for n, w in zip(counts, raw))
+    return [w * scale for w in raw]
+
+
 def train(
     model: PreTrainedModel,
     train_loader: DataLoader,
@@ -267,6 +281,7 @@ def train(
     label_map: list[int] | None = None,
     on_log: Callable[[dict], None] | None = None,
     fp16: bool = False,
+    class_weights: list[float] | None = None,
 ) -> tuple[int, dict[str, dict], list[dict]]:
     """
     fine-tune model on train_loader , score val_loader after every epoch , keep the best epoch.
@@ -280,7 +295,9 @@ def train(
     label_map     : turns the dataset's 7-class label index into the model's class index
                     (label_map[i] = class index for LABELS[i] , or -100 to ignore) ; None = the 7 LABELS as they are
     val_gold      : seg_id -> gold label in the model's label space ; only these seg_ids are scored
-    loss          : plain cross-entropy (no class weights ; handling minority classes is a later task)
+    loss          : cross-entropy ; class_weights None (default) = plain , as before ; else one weight per class of
+                    labels , in head order (e.g. inverse_frequency_weights) : the mean loss of a batch is then
+                    sum(w_y * loss) / sum(w_y) over its examples (PyTorch's weighted mean)
     accumulation  : gradients of grad_accum_steps batches are summed before one optimizer step ;
                     the last , incomplete group of an epoch also gets a step (as build_scheduler counts)
     clipping      : the gradient norm is clipped to max_grad_norm before every optimizer step
@@ -301,7 +318,12 @@ def train(
     if fp16 and device.type != "cuda":
         raise ValueError("fp16 needs a GPU")
     model.to(device)
-    loss_function = torch.nn.CrossEntropyLoss()
+    weight = None
+    if class_weights is not None:
+        if len(class_weights) != len(labels):
+            raise ValueError(f"{len(class_weights)} class weights for {len(labels)} labels")
+        weight = torch.tensor(class_weights, dtype=torch.float32, device=device)
+    loss_function = torch.nn.CrossEntropyLoss(weight=weight)
     scaler = torch.amp.GradScaler("cuda", enabled=fp16)
     label_map_tensor = None
     if label_map is not None:

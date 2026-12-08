@@ -33,7 +33,8 @@ from smi.eval.prediction_schema import write_predictions
 from smi.inputs.loader import build_dataloader
 from smi.labels import AMI_DA_LABELS, AMI_DA_TARGET_LABELS, LABELS, TARGET_LABELS
 from smi.models import hierarchical
-from smi.models.model import build_optimizer, build_scheduler, classification_report, load_model_and_tokenizer, train
+from smi.models.model import (build_optimizer, build_scheduler, classification_report, inverse_frequency_weights,
+                              load_model_and_tokenizer, train)
 
 # --labels : (every class , the classes the primary macro-F1 averages over)
 LABEL_SETS = {
@@ -60,6 +61,7 @@ SETTINGS = {
     "fused_optimizer": True,  # fused AdamW ; False = PyTorch's default implementation
     "speaker_tags": False,  # True = "A: " , "B: " ... before each segment ; the target's speaker is A
     "grad_checkpointing": False,  # True = recompute each layer's activations in backward : less memory , ~1/3 more time
+    "class_weight_power": None,  # None = plain cross-entropy ; p = class weights (1 / n_c) ** p from the train counts
 }
 
 
@@ -103,6 +105,18 @@ def run_stage(
     val_loader = build_dataloader(data_root / "val", batch_size=SETTINGS["batch_size"], shuffle=False, **loader_args)
     collator = train_loader.collate_fn
 
+    class_weights = None
+    if SETTINGS["class_weight_power"] is not None:
+        # train examples per class of the model (through label_map , whose -100 = ignored)
+        counts = [0] * len(labels)
+        for item in train_loader.dataset:
+            index = item["label"] if label_map is None else label_map[item["label"]]
+            if index >= 0:
+                counts[index] = counts[index] + 1
+        class_weights = inverse_frequency_weights(counts, SETTINGS["class_weight_power"])
+        print(f"[{stage_dir.name}] class weights (power {SETTINGS['class_weight_power']}): "
+              + " ".join(f"{label} {w:.2f}" for label, w in zip(labels, class_weights)), flush=True)
+
     optimizer = build_optimizer(model, SETTINGS["lr"], SETTINGS["weight_decay"], fused=SETTINGS["fused_optimizer"])
     scheduler = build_scheduler(
         optimizer, train_loader, SETTINGS["epochs"], SETTINGS["warmup_ratio"], SETTINGS["grad_accum_steps"]
@@ -137,6 +151,7 @@ def run_stage(
             model, train_loader, val_loader, val_gold, optimizer, scheduler,
             SETTINGS["epochs"], SETTINGS["grad_accum_steps"], SETTINGS["max_grad_norm"], SETTINGS["log_every"],
             labels=labels, select_labels=select_labels, label_map=label_map, on_log=on_log, fp16=SETTINGS["fp16"],
+            class_weights=class_weights,
         )
     finally:
         history_file.close()
@@ -231,6 +246,8 @@ def main() -> None:
                         help="start each segment with its speaker's letter ; the target's speaker is A")
     parser.add_argument("--grad-checkpointing", action="store_true",
                         help="recompute activations in backward : for inputs too long for the GPU's memory at this batch size")
+    parser.add_argument("--class-weight-power", type=float, default=None,
+                        help="weight each class's loss by (1 / train count) ** p (1 = inverse frequency , 0.5 = inverse sqrt)")
     parser.add_argument("--fp32", action="store_true",
                         help="fp16 and fused AdamW off : the pre-optimization setup (e.g. to reproduce the first seed-42 run)")
     args = parser.parse_args()
@@ -250,6 +267,8 @@ def main() -> None:
         SETTINGS["speaker_tags"] = True
     if args.grad_checkpointing:
         SETTINGS["grad_checkpointing"] = True
+    if args.class_weight_power is not None:
+        SETTINGS["class_weight_power"] = args.class_weight_power
     if args.fp32:
         SETTINGS["fp16"] = False
         SETTINGS["fused_optimizer"] = False

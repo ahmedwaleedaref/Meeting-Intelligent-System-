@@ -9,7 +9,7 @@ Run the C1 encoder recipe on a second corpus: tag every AMI dialogue act with on
 In progress.
 - Data built: `data/ami_v1_meetings`, 98 / 21 / 20 meetings, 77,595 / 17,305 / 15,869 dialogue acts.
 - Code: label sets are now a parameter of the dataset and the harness; the default stays the 7 MRDA classes.
-- Next: exp01 on Kaggle.
+- Running: exp01 and exp02 on Kaggle, in parallel.
 
 ## Data
 - Source: AMI NXT manual annotations 1.6.2. Built from `words/` and `dialogueActs/` by `scripts/make_ami_meeting_files.py` (parser: `src/smi/data/ami.py`).
@@ -43,6 +43,6 @@ In progress.
 | Exp | Question | Result | Conclusion |
 |-----|----------|--------|------------|
 | [exp01](experiments/exp01_baseline-k0/NOTE.md) | k = 0 baseline with C1's adopted setting, 3 seeds: how well does the C1 recipe do on AMI's 15 classes? | pending | pending |
-| exp02 | Context k = 3, 3 seeds: does C1's context gain (+0.030) carry over to AMI? | pending | pending |
-| exp03 | Class-weighted cross-entropy at the best k: do the rare classes improve without hurting macro-F1? | pending | pending |
+| [exp02](experiments/exp02_context-k3/NOTE.md) | Context k = 3, 3 seeds: does C1's context gain (+0.030) carry over to AMI? | pending | pending |
+| [exp03](experiments/exp03_class-weights/NOTE.md) | Class-weighted cross-entropy (inverse square root of the train counts) at the best k: does macro-F1 improve? | pending | pending |
 | exp04 | Cross-corpus view on the best run, no retraining: per-class F1 of the classes AMI shares with C1 (`sug`↔`cs`, `bck`↔`bk`, `off`↔`cc`) | pending | pending |
