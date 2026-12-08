@@ -6,10 +6,10 @@ Run the C1 encoder recipe on a second corpus: tag every AMI dialogue act with on
 **Approval:** approved by the project lead on 2026-12-08 (PROTOCOL §2.4).
 
 ## Status
-In progress.
+exp01 to exp04 done.
 - Data built: `data/ami_v1_meetings`, 98 / 21 / 20 meetings, 77,595 / 17,305 / 15,869 dialogue acts.
 - Code: label sets are now a parameter of the dataset and the harness; the default stays the 7 MRDA classes.
-- exp01 and exp02 done; exp03 running on Kaggle.
+- exp01 to exp04 done. Adopted setting: k = 0, class weights (power 0.5): val `macro_f1_15` 0.5246 ± 0.0011.
 
 ## Data
 - Source: AMI NXT manual annotations 1.6.2. Built from `words/` and `dialogueActs/` by `scripts/make_ami_meeting_files.py` (parser: `src/smi/data/ami.py`).
@@ -44,5 +44,5 @@ In progress.
 |-----|----------|--------|------------|
 | [exp01](experiments/exp01_baseline-k0/NOTE.md) | k = 0 baseline with C1's adopted setting, 3 seeds: how well does the C1 recipe do on AMI's 15 classes? | 0.4953 ± 0.0075 (accuracy 0.6641 ± 0.0034); ~17 min per seed | trains cleanly; `el.und` and `be.neg` never right (F1 0); the D1 reference |
 | [exp02](experiments/exp02_context-k3/NOTE.md) | Context k = 3, 3 seeds: does C1's context gain (+0.030) carry over to AMI? | 0.5023 ± 0.0049 (accuracy 0.6805 ± 0.0060); ~28 min per seed | +0.007, below the seed std: not adopted (narrowly). 10 of 13 classes gain a little, accuracy +0.016 on every seed |
-| [exp03](experiments/exp03_class-weights/NOTE.md) | Class-weighted cross-entropy (inverse square root of the train counts) at k = 0: does macro-F1 improve? | pending | pending |
-| [exp04](experiments/exp04_cross-corpus-view/NOTE.md) | Cross-corpus view on the best run, no retraining: per-class F1 of the classes AMI shares with C1 (`sug`↔`cs`, `bck`↔`bk`, `off`↔`cc`) | pending | pending |
+| [exp03](experiments/exp03_class-weights/NOTE.md) | Class-weighted cross-entropy (inverse square root of the train counts) at k = 0: does macro-F1 improve? | **0.5246 ± 0.0011** (accuracy 0.6482 ± 0.0009); ~17 min per seed | **adopted**: +0.029, every seed; `el.und` 0 → 0.35, `el.sug` +0.11, `und` +0.09; `be.neg` still 0; accuracy −0.016 |
+| [exp04](experiments/exp04_cross-corpus-view/NOTE.md) | Cross-corpus view on the best run, no retraining: per-class F1 of the classes AMI shares with C1 (`sug`↔`cs`, `bck`↔`bk`, `off`↔`cc`) | AMI k = 0: 0.597 / 0.686 / 0.613; ICSI k = 0: 0.502 / 0.612 / 0.476 | all three better on AMI (+0.07 to +0.14), probably because AMI has no catch-all `other`; a real cross-corpus test is still open |

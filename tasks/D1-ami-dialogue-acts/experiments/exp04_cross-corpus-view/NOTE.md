@@ -22,9 +22,16 @@ Per-class F1, mean over 3 seeds:
 
 | pair | ICSI k = 0 | ICSI k = 3 | AMI k = 0 | AMI k = 3 | AMI k = 0, class weights |
 |---|---|---|---|---|---|
-| `sug` / `cs` | 0.502 | 0.525 | 0.597 | 0.632 | _exp03_ |
-| `bck` / `bk` | 0.612 | 0.619 | 0.686 | 0.712 | _exp03_ |
-| `off` / `cc` | 0.476 | 0.455 | 0.613 | 0.626 | _exp03_ |
+| `sug` / `cs` | 0.502 | 0.525 | 0.597 | 0.632 | 0.600 |
+| `bck` / `bk` | 0.612 | 0.619 | 0.686 | 0.712 | 0.681 |
+| `off` / `cc` | 0.476 | 0.455 | 0.613 | 0.626 | 0.593 |
 
 ## Conclusion
-_pending exp03_
+- **All three shared acts are found better on AMI than on ICSI**, by +0.07 to +0.14 at the same k:
+  - `sug` 0.597 vs `cs` 0.502;
+  - `bck` 0.686 vs `bk` 0.612;
+  - `off` 0.613 vs `cc` 0.476.
+- **The likely reason is the label set, not the corpus.** On ICSI these classes compete with a large `other` that holds everything else, including the bare backchannel `b` next to `bk`. On AMI every act has a specific type, so a suggestion competes only with other specific types. This is a hypothesis; the comparison can't separate it from corpus differences (AMI's scripted design scenario, shorter acts).
+- **Context moves them the same way on both corpora, slightly:** `sug`/`cs` +0.035 / +0.023, `bck`/`bk` +0.026 / +0.007. `off`/`cc` is the exception on ICSI (−0.021, within its noise).
+- **Class weights cost the shared classes a little** (`off` −0.020, `bck` −0.005), as with the other frequent classes in exp03.
+- **For the project:** a model trained on AMI's `sug` / `off` is a usable source of proposal and commitment signals (F1 ~0.6). Whether it transfers to ICSI's `cs` / `cc` needs a real cross-corpus test (train on one, evaluate on the other with the mapping), which this view doesn't do.
